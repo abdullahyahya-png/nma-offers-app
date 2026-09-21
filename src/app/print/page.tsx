@@ -382,6 +382,14 @@ export default function PrintPage() {
 
   // نطاق (range) واحد ما يكفي — إعدادات سوبابيس نفسها فيها حد أقصى (Max Rows) بمستوى الخادم
   // ما يتجاوزه أي طلب. الحل: نجيب البيانات على دفعات متتالية لين نوصل لنهاية البيانات فعلياً
+  //
+  // *** الإصلاح المطبّق هنا ***
+  // أضفنا .order('id', { ascending: true }) كمفتاح ترتيب ثانوي فريد.
+  // السبب: كان الترتيب فقط على created_at، وأي دفعة تحديثات كبيرة (2000+ صنف)
+  // تدخل بنفس اللحظة تقريباً تعطي صفوف كثيرة بنفس created_at بالضبط.
+  // بدون مفتاح ثانوي فريد، Supabase/PostgREST ما يضمن ترتيب ثابت بين صفحات
+  // الترقيم (range) عند وجود تكرار، فبعض المنتجات كانت تُفقد بين صفحة وصفحة
+  // ولا توصل للواجهة أبداً — فيظهر "غير موجود" بالبحث مع إنها موجودة بالقاعدة.
   const fetchOffers = async () => {
     let all: any[] = []
     let from = 0
@@ -391,6 +399,7 @@ export default function PrintPage() {
         .from('offer_items')
         .select('*')
         .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
         .range(from, from + pageSize - 1)
       if (error || !data) break
       all = all.concat(data)
