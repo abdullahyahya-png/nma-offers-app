@@ -37,16 +37,35 @@ const SCALE = 4
 // دقة مخفّضة للتوليد الجماعي (عشرات/مئات الملصقات) — لسا واضحة جداً للطباعة (~300 نقطة/إنش)
 const BULK_SCALE = 2
 
+// مواقع النصوص على القالب الأصفر الجديد (كلها نسب من حجم الصورة، مقاسة ومعايرة على النموذج المرجعي)
+// الأسعار والباركود تُرسم على خط الأساس (alphabetic) = أسفل الأرقام، والاسم على منتصف السطر (middle)
 const POS = {
-  offerPrice: { xFrac: 0.484, yFrac: 465 / REF_H, fontPx: 90 },
-  prevPrice: { xFrac: 0.47, yFrac: 609 / REF_H, fontPx: 58 },
-  name: { xFrac: 0.5, yFrac: 710 / REF_H, fontPx: 34, lineSpacingPx: 38 },
-  barcode: { xFrac: 0.5, yFrac: 871 / REF_H, fontPx: 33 },
+  offerPrice: { xFrac: 0.5, yFrac: 0.4757, fontPx: 103 },
+  prevPrice: {
+    xFrac: 0.4785,
+    yFrac: 0.3187,
+    fontPx: 83,
+    strikeYFrac: 0.2997, // مكان خط الشطب (أعلى من خط الأساس قليلاً — منتصف الأرقام تقريباً)
+    strikePx: 4.7, // سماكة خط الشطب
+    strikePadPx: 8, // امتداد الشطب خارج الأرقام من كل جهة
+  },
+  name: { xFrac: 0.479, yFrac: 0.615, fontPx: 28, lineSpacingPx: 70, strokePx: 1.4, maxWidthFrac: 0.78 },
+  barcode: { xFrac: 0.4987, yFrac: 0.7316, fontPx: 29 },
 }
 
-const RED = '#C00000'
-// اللون الحقيقي مسحوب من النموذج المرجعي مباشرة (أخضر غامق، مو زيتوني كما وصف سابقاً)
-const OLIVE = '#003300'
+// الألوان مسحوبة من النموذج المرجعي مباشرة
+const RED = '#C00000' // السعر السابق + الشطب + الباركود
+const NAVY = '#150970' // سعر العرض + اسم المنتج
+
+// نحمّل خط Tajawal (وزن 700 للأسعار و900 للاسم) بنص تجريبي عربي + أرقام، عشان ينحمّل
+// جزء العربي والأرقام معاً قبل الرسم على الكانفاس (الباركود بخط Times النظامي ما يحتاج تحميل)
+async function ensureLabelFonts() {
+  const sample = 'فيتال اب نانو 0123456789.'
+  await Promise.all([
+    document.fonts.load('900 90px Tajawal', sample),
+    document.fonts.load('700 90px Tajawal', sample),
+  ])
+}
 
 function normalizeBarcode(raw: any): string {
   if (raw === null || raw === undefined) return ''
@@ -452,7 +471,6 @@ export default function PrintPage() {
     canvas.width = REF_W * scale
     canvas.height = REF_H * scale
     const ctx = canvas.getContext('2d')!
-    ctx.textBaseline = 'middle'
 
     ctx.fillStyle = '#ffffff'
     ctx.fillRect(0, 0, canvas.width, canvas.height)
@@ -463,29 +481,37 @@ export default function PrintPage() {
     ctx.textAlign = 'center'
     ctx.direction = 'rtl' as any
 
-    ctx.font = `900 ${POS.offerPrice.fontPx * scale}px Tajawal`
-    ctx.fillStyle = RED
+    // سعر العرض (كحلي، كبير)
+    ctx.textBaseline = 'alphabetic'
+    ctx.font = `700 ${POS.offerPrice.fontPx * scale}px Tajawal`
+    ctx.fillStyle = NAVY
     ctx.fillText(data.offerPriceText, canvas.width * POS.offerPrice.xFrac, canvas.height * POS.offerPrice.yFrac)
 
-    ctx.font = `900 ${POS.prevPrice.fontPx * scale}px Tajawal`
-    ctx.fillStyle = '#ffffff'
+    // السعر السابق (أحمر) + خط شطب أحمر يمتد قليلاً خارج الأرقام
+    ctx.font = `700 ${POS.prevPrice.fontPx * scale}px Tajawal`
+    ctx.fillStyle = RED
     const prevX = canvas.width * POS.prevPrice.xFrac
     const prevY = canvas.height * POS.prevPrice.yFrac
     ctx.fillText(data.prevPriceText, prevX, prevY)
-    const prevWidth = ctx.measureText(data.prevPriceText).width
+    const prevMetrics = ctx.measureText(data.prevPriceText)
+    const strikeY = canvas.height * POS.prevPrice.strikeYFrac
+    const strikePad = POS.prevPrice.strikePadPx * scale
     ctx.beginPath()
-    ctx.strokeStyle = '#ffffff'
-    ctx.lineWidth = 3 * scale
-    ctx.moveTo(prevX - prevWidth / 2, prevY)
-    ctx.lineTo(prevX + prevWidth / 2, prevY)
+    ctx.strokeStyle = RED
+    ctx.lineWidth = POS.prevPrice.strikePx * scale
+    ctx.lineCap = 'butt'
+    ctx.moveTo(prevX - prevMetrics.actualBoundingBoxLeft - strikePad, strikeY)
+    ctx.lineTo(prevX + prevMetrics.actualBoundingBoxRight + strikePad, strikeY)
     ctx.stroke()
 
-    const maxWidth = canvas.width * 0.7
+    // اسم المنتج: سطرين كحليين بخط ثقيل — نلفّ الكلمات بعرض أقصى، ولو طال الاسم نصغّر الخط تدريجياً
+    ctx.textBaseline = 'middle'
+    const maxWidth = canvas.width * POS.name.maxWidthFrac
     let nameFontPx = POS.name.fontPx * scale
     let nameLines: string[] = []
     const minNameFontPx = 20 * scale
     while (true) {
-      ctx.font = `700 ${nameFontPx}px Tajawal`
+      ctx.font = `900 ${nameFontPx}px Tajawal`
       const words = data.name.split(' ')
       const lines: string[] = []
       let currentLine = ''
@@ -505,16 +531,28 @@ export default function PrintPage() {
       }
       nameFontPx -= 2 * scale
     }
-    ctx.fillStyle = OLIVE
-    const lineSpacing = (POS.name.lineSpacingPx * scale) * (nameFontPx / (POS.name.fontPx * scale))
+    const nameRatio = nameFontPx / (POS.name.fontPx * scale)
+    const lineSpacing = POS.name.lineSpacingPx * scale * nameRatio
     const startY = canvas.height * POS.name.yFrac - ((nameLines.length - 1) * lineSpacing) / 2
+    ctx.fillStyle = NAVY
+    ctx.strokeStyle = NAVY
+    ctx.lineJoin = 'round'
+    // حد خارجي رفيع بنفس اللون يزيد ثقل الخط ليطابق النموذج
+    ctx.lineWidth = POS.name.strokePx * scale * nameRatio
     nameLines.forEach((line, i) => {
-      ctx.fillText(line, canvas.width * POS.name.xFrac, startY + i * lineSpacing)
+      const x = canvas.width * POS.name.xFrac
+      const y = startY + i * lineSpacing
+      ctx.strokeText(line, x, y)
+      ctx.fillText(line, x, y)
     })
 
-    ctx.font = `700 ${POS.barcode.fontPx * scale}px Tajawal`
-    ctx.fillStyle = OLIVE
-    ctx.fillText(data.barcodeText, canvas.width * POS.barcode.xFrac, canvas.height * POS.barcode.yFrac)
+    // الباركود: أحمر بخط Times داخل الإطار البيضاوي (لو فاضي — ملصقات متنوعة — ما يُرسم شي)
+    if (data.barcodeText) {
+      ctx.textBaseline = 'alphabetic'
+      ctx.font = `400 ${POS.barcode.fontPx * scale}px "Times New Roman", Times, serif`
+      ctx.fillStyle = RED
+      ctx.fillText(data.barcodeText, canvas.width * POS.barcode.xFrac, canvas.height * POS.barcode.yFrac)
+    }
 
     return canvas
   }
@@ -603,9 +641,7 @@ export default function PrintPage() {
     })
     setReadyDownloads([])
     try {
-      await document.fonts.load('900 90px Tajawal')
-      await document.fonts.load('700 58px Tajawal')
-      await document.fonts.load('700 34px Tajawal')
+      await ensureLabelFonts()
 
       const chunkItems = items.slice(chunkIndex * BULK_CHUNK_SIZE, (chunkIndex + 1) * BULK_CHUNK_SIZE)
       const doc = await generatePdf(chunkItems, BULK_SCALE, (msg) =>
@@ -685,9 +721,7 @@ export default function PrintPage() {
     setPrintingId(item.id)
     setStatus('جاري تجهيز الملصق بأعلى جودة، لحظات...')
     try {
-      await document.fonts.load('900 90px Tajawal')
-      await document.fonts.load('700 58px Tajawal')
-      await document.fonts.load('700 34px Tajawal')
+      await ensureLabelFonts()
 
       const canvas = await renderLabelCanvas(itemToLabelData(item))
       const doc = new jsPDF({ unit: 'pt', format: [296.28, 496.2] })
@@ -724,9 +758,7 @@ export default function PrintPage() {
     setVarietyPrintingId(item.id)
     setStatus('جاري تجهيز الملصق بأعلى جودة، لحظات...')
     try {
-      await document.fonts.load('900 90px Tajawal')
-      await document.fonts.load('700 58px Tajawal')
-      await document.fonts.load('700 34px Tajawal')
+      await ensureLabelFonts()
 
       const data: LabelData = {
         name: item.product_name,
