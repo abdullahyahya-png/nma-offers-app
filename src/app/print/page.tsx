@@ -39,12 +39,16 @@ const BULK_SCALE = 2
 
 // مواقع النصوص على القالب الأصفر الجديد (كلها نسب من حجم الصورة، مقاسة ومعايرة على النموذج المرجعي)
 // الأسعار والباركود تُرسم على خط الأساس (alphabetic) = أسفل الأرقام، والاسم على منتصف السطر (middle)
+// minFrac/maxFrac = حدود المساحة الفاضية للسعر (نسبة من عرض الملصق): من يمين رمز الريال لين يسار النص الجانبي
+// ("شامل الضريبة" / "سابقاً"). لو السعر طويل (3-4 خانات) يصغّر الخط تلقائياً أو يتزحزح مركزه عشان ما يلمس الريال أو النص
 const POS = {
-  offerPrice: { xFrac: 0.5, yFrac: 0.4757, fontPx: 103 },
+  offerPrice: { xFrac: 0.5, yFrac: 0.4757, fontPx: 103, minFrac: 0.301, maxFrac: 0.79 },
   prevPrice: {
     xFrac: 0.4785,
     yFrac: 0.3187,
     fontPx: 83,
+    minFrac: 0.322,
+    maxFrac: 0.65,
     strikeYFrac: 0.2997, // مكان خط الشطب (أعلى من خط الأساس قليلاً — منتصف الأرقام تقريباً)
     strikePx: 4.7, // سماكة خط الشطب
     strikePadPx: 8, // امتداد الشطب خارج الأرقام من كل جهة
@@ -476,6 +480,8 @@ export default function PrintPage() {
     ctx.fillRect(0, 0, canvas.width, canvas.height)
 
     const bg = bgOverride !== undefined ? bgOverride : bgImageRef.current
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
     if (bg) ctx.drawImage(bg, 0, 0, canvas.width, canvas.height)
 
     ctx.textAlign = 'center'
@@ -483,16 +489,49 @@ export default function PrintPage() {
     // رسم الحروف بدقة هندسية (بدون تقريب/هنتنق) — يحسّن حدة الحروف العربية الصغيرة (متجاهَل لو المتصفح ما يدعمه)
     ;(ctx as any).textRendering = 'geometricPrecision'
 
+    // يختار حجم الخط ومركز السعر بحيث يبقى بين الحدّين (minFrac..maxFrac): يصغّر لو عريض زيادة، ويزحّح لو لامس حافة
+    const fitPrice = (text: string, basePx: number, xFrac: number, minFrac: number, maxFrac: number) => {
+      const inkOf = (px: number) => {
+        ctx.font = `700 ${px}px Tajawal`
+        const m = ctx.measureText(text)
+        return m.actualBoundingBoxLeft + m.actualBoundingBoxRight
+      }
+      const minX = canvas.width * minFrac
+      const maxX = canvas.width * maxFrac
+      let px = basePx
+      let ink = inkOf(px)
+      if (ink > maxX - minX) {
+        px = (px * (maxX - minX)) / ink
+        ink = inkOf(px)
+      }
+      const x = Math.min(Math.max(canvas.width * xFrac, minX + ink / 2), maxX - ink / 2)
+      return { px, x }
+    }
+
     // سعر العرض (كحلي، كبير)
     ctx.textBaseline = 'alphabetic'
-    ctx.font = `700 ${POS.offerPrice.fontPx * scale}px Tajawal`
+    const offerFit = fitPrice(
+      data.offerPriceText,
+      POS.offerPrice.fontPx * scale,
+      POS.offerPrice.xFrac,
+      POS.offerPrice.minFrac,
+      POS.offerPrice.maxFrac
+    )
+    ctx.font = `700 ${offerFit.px}px Tajawal`
     ctx.fillStyle = NAVY
-    ctx.fillText(data.offerPriceText, canvas.width * POS.offerPrice.xFrac, canvas.height * POS.offerPrice.yFrac)
+    ctx.fillText(data.offerPriceText, offerFit.x, canvas.height * POS.offerPrice.yFrac)
 
     // السعر السابق (أحمر) + خط شطب أحمر يمتد قليلاً خارج الأرقام
-    ctx.font = `700 ${POS.prevPrice.fontPx * scale}px Tajawal`
+    const prevFit = fitPrice(
+      data.prevPriceText,
+      POS.prevPrice.fontPx * scale,
+      POS.prevPrice.xFrac,
+      POS.prevPrice.minFrac,
+      POS.prevPrice.maxFrac
+    )
+    ctx.font = `700 ${prevFit.px}px Tajawal`
     ctx.fillStyle = RED
-    const prevX = canvas.width * POS.prevPrice.xFrac
+    const prevX = prevFit.x
     const prevY = canvas.height * POS.prevPrice.yFrac
     ctx.fillText(data.prevPriceText, prevX, prevY)
     const prevMetrics = ctx.measureText(data.prevPriceText)
@@ -562,6 +601,8 @@ export default function PrintPage() {
     canvas.width = REF_W * scale
     canvas.height = REF_H * scale
     const ctx = canvas.getContext('2d')!
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
     ctx.drawImage(bgImageRef.current, 0, 0, canvas.width, canvas.height)
     return canvas
   }
