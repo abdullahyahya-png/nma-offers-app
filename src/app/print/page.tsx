@@ -49,7 +49,7 @@ const POS = {
     strikePx: 4.7, // سماكة خط الشطب
     strikePadPx: 8, // امتداد الشطب خارج الأرقام من كل جهة
   },
-  name: { xFrac: 0.479, yFrac: 0.615, fontPx: 28, lineSpacingPx: 70, strokePx: 1.4, maxWidthFrac: 0.78 },
+  name: { xFrac: 0.479, yFrac: 0.615, fontPx: 28.5, lineSpacingPx: 70, maxWidthFrac: 0.78 },
   barcode: { xFrac: 0.4987, yFrac: 0.7316, fontPx: 29 },
 }
 
@@ -480,6 +480,8 @@ export default function PrintPage() {
 
     ctx.textAlign = 'center'
     ctx.direction = 'rtl' as any
+    // رسم الحروف بدقة هندسية (بدون تقريب/هنتنق) — يحسّن حدة الحروف العربية الصغيرة (متجاهَل لو المتصفح ما يدعمه)
+    ;(ctx as any).textRendering = 'geometricPrecision'
 
     // سعر العرض (كحلي، كبير)
     ctx.textBaseline = 'alphabetic'
@@ -535,15 +537,9 @@ export default function PrintPage() {
     const lineSpacing = POS.name.lineSpacingPx * scale * nameRatio
     const startY = canvas.height * POS.name.yFrac - ((nameLines.length - 1) * lineSpacing) / 2
     ctx.fillStyle = NAVY
-    ctx.strokeStyle = NAVY
-    ctx.lineJoin = 'round'
-    // حد خارجي رفيع بنفس اللون يزيد ثقل الخط ليطابق النموذج
-    ctx.lineWidth = POS.name.strokePx * scale * nameRatio
+    // بدون حد خارجي (stroke): كان يلخبط النقاط والحروف المتقاربة ويطلع الاسم مشوّش — نعتمد على ثقل الخط نفسه (900)
     nameLines.forEach((line, i) => {
-      const x = canvas.width * POS.name.xFrac
-      const y = startY + i * lineSpacing
-      ctx.strokeText(line, x, y)
-      ctx.fillText(line, x, y)
+      ctx.fillText(line, canvas.width * POS.name.xFrac, startY + i * lineSpacing)
     })
 
     // الباركود: أحمر بخط Times داخل الإطار البيضاوي (لو فاضي — ملصقات متنوعة — ما يُرسم شي)
@@ -611,9 +607,9 @@ export default function PrintPage() {
       }
       if (i > 0) doc.addPage()
       try {
-        // JPEG بجودة عالية يقلل حجم بيانات كل صورة كثير مقارنة بـ PNG — يمنع تجاوز حد طول النص بالمتصفح
-        // عند تجميع عدد كبير من الصور بملف واحد
-        const jpegData = canvas.toDataURL('image/jpeg', 0.92)
+        // JPEG أخف من PNG بالتجميع الجماعي. الجودة 1.0 (مو 0.92) عشان المتصفح يوقف ضغط الألوان (chroma subsampling)
+        // اللي كان يخلّي حواف النص الكحلي/الأحمر على الخلفية الصفراء باهتة ومموّهة — الحجم أكبر شوي بس الحدة تفرق
+        const jpegData = canvas.toDataURL('image/jpeg', 1.0)
         doc.addImage(jpegData, 'JPEG', 0, 0, 296.28, 496.2)
       } catch (embedErr: any) {
         throw new Error(`فشل تضمين الملصق رقم ${i + 1} (${items[i].barcode}) بالملف: ${embedErr?.message || embedErr}`)
